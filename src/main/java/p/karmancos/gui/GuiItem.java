@@ -1,5 +1,6 @@
 package p.karmancos.gui;
 
+import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
@@ -17,6 +18,7 @@ public class GuiItem {
 
     private final ItemProvider itemProvider;
     private Consumer<InventoryClickEvent> action;
+    private Consumer<GuiClick> pressAction;
     private final Map<ClickType, Consumer<InventoryClickEvent>> clickActions = new HashMap<>();
     private Sound clickSound;
     private float clickSoundVolume = 1.0f;
@@ -55,6 +57,29 @@ public class GuiItem {
         this.action = action;
     }
 
+    // ─── Shortcuts ──────────────────────────────────────────────
+
+    /**
+     * Create an item in one line: {@code GuiItem.of(Material.DIAMOND, "&bDiamante", "&7Precio: 100")}.
+     */
+    public static GuiItem of(Material material, String name, String... lore) {
+        return new GuiItem(ItemBuilder.of(material).name(name).lore(lore));
+    }
+
+    /**
+     * Create an item that is rendered again for each player and on every refresh.
+     */
+    public static GuiItem dynamic(ItemProvider provider) {
+        return new GuiItem(provider);
+    }
+
+    /**
+     * Decoration without name, tooltip or action.
+     */
+    public static GuiItem filler(Material material) {
+        return new GuiItem(ItemBuilder.of(material).name(" ").modifyMeta(meta -> meta.setHideTooltip(true)));
+    }
+
     // ─── Item stack ─────────────────────────────────────────────
 
     public ItemStack getItemStack(Player player) {
@@ -84,6 +109,17 @@ public class GuiItem {
     }
 
     /**
+     * Set the action to run when the item is pressed, on Java and Bedrock alike.
+     * This is the recommended way to handle clicks; see {@link GuiClick}.
+     * <p>
+     * On Bedrock forms {@link #onBedrockClick(Consumer)} takes priority when both are set.
+     */
+    public GuiItem onPress(Consumer<GuiClick> action) {
+        this.pressAction = action;
+        return this;
+    }
+
+    /**
      * Get the default click action (may be null).
      */
     public Consumer<InventoryClickEvent> getAction() {
@@ -106,6 +142,13 @@ public class GuiItem {
      */
     public Consumer<Player> getBedrockAction() {
         return bedrockAction;
+    }
+
+    /**
+     * Whether this item does something when pressed from a Bedrock form.
+     */
+    public boolean isBedrockClickable() {
+        return bedrockAction != null || pressAction != null;
     }
 
     /**
@@ -144,14 +187,27 @@ public class GuiItem {
      * @return true if an action was executed
      */
     public boolean handleBedrockClick(Player player) {
-        if (bedrockAction == null || player == null) {
+        return handleBedrockClick(player, null);
+    }
+
+    /**
+     * Execute the Bedrock form action of this item inside the given menu.
+     *
+     * @return true if an action was executed
+     */
+    public boolean handleBedrockClick(Player player, BaseGui gui) {
+        if (!isBedrockClickable() || player == null) {
             return false;
         }
         if (!passesCooldown(player)) {
             return true;
         }
         playClickSound(player);
-        bedrockAction.accept(player);
+        if (bedrockAction != null) {
+            bedrockAction.accept(player);
+        } else {
+            pressAction.accept(new GuiClick(player, gui, null));
+        }
         return true;
     }
 
@@ -204,6 +260,10 @@ public class GuiItem {
         // Fallback to default action
         if (action != null) {
             action.accept(event);
+        }
+        if (pressAction != null) {
+            BaseGui gui = event.getInventory().getHolder() instanceof BaseGui holder ? holder : null;
+            pressAction.accept(new GuiClick(player, gui, event));
         }
     }
 

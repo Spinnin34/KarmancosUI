@@ -79,7 +79,7 @@ public final class BedrockFormService {
                 }
 
                 BedrockFormButton button = buttons.get(clickedButtonId);
-                boolean handled = button.item().handleBedrockClick(player);
+                boolean handled = button.item().handleBedrockClick(player, gui);
                 if (!handled && options.isFallbackToJavaInventory()) {
                     gui.open(player);
                 }

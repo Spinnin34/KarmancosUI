@@ -34,7 +34,7 @@ public final class BedrockMenuTranslator {
                 .sorted(Comparator.comparingInt(Map.Entry::getKey))
                 .forEach(entry -> {
                     GuiItem item = entry.getValue();
-                    if (item.getBedrockAction() == null) {
+                    if (!item.isBedrockClickable()) {
                         return;
                     }
 

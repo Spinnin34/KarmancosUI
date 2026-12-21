@@ -1,6 +1,9 @@
 package p.karmancos.gui;
 
+import com.destroystokyo.paper.profile.PlayerProfile;
+import com.destroystokyo.paper.profile.ProfileProperty;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
 import org.bukkit.Material;
@@ -13,6 +16,7 @@ import org.bukkit.inventory.meta.*;
 import org.bukkit.potion.PotionType;
 import p.karmancos.gui.utils.ColorTranslator;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -39,6 +43,32 @@ public class ItemBuilder {
 
     public ItemBuilder(ItemStack item) {
         this.item = item.clone();
+    }
+
+    // ─── Short names ────────────────────────────────────────────
+
+    public static ItemBuilder of(Material material) {
+        return new ItemBuilder(material);
+    }
+
+    /** Same as {@link #setDisplayName(String)}. */
+    public ItemBuilder name(String name) {
+        return setDisplayName(name);
+    }
+
+    /** Same as {@link #setLore(String...)}. */
+    public ItemBuilder lore(String... lines) {
+        return setLore(lines);
+    }
+
+    /** Same as {@link #setAmount(int)}. */
+    public ItemBuilder amount(int amount) {
+        return setAmount(amount);
+    }
+
+    /** Make the item glow without showing any enchantment. */
+    public ItemBuilder glow() {
+        return setGlowing(true);
     }
 
     // ─── Clone ──────────────────────────────────────────────────
@@ -222,6 +252,38 @@ public class ItemBuilder {
             item.setItemMeta(meta);
         }
         return this;
+    }
+
+    /**
+     * Use a custom head texture. Accepts the texture URL, its hash, or the base64 value
+     * published by sites such as minecraft-heads.com.
+     *
+     * @throws IllegalArgumentException if the texture is not valid
+     */
+    public ItemBuilder setSkullTexture(String texture) {
+        if (item.getItemMeta() instanceof SkullMeta meta) {
+            PlayerProfile profile = Bukkit.createProfile(UUID.nameUUIDFromBytes(texture.getBytes(StandardCharsets.UTF_8)));
+            profile.setProperty(new ProfileProperty("textures", toTextureValue(texture)));
+            meta.setPlayerProfile(profile);
+            item.setItemMeta(meta);
+        }
+        return this;
+    }
+
+    private static String toTextureValue(String texture) {
+        if (texture.matches("[0-9a-fA-F]{32,64}")) {
+            texture = "https://textures.minecraft.net/texture/" + texture;
+        }
+        if (texture.startsWith("http://") || texture.startsWith("https://")) {
+            String json = "{\"textures\":{\"SKIN\":{\"url\":\"" + texture + "\"}}}";
+            return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+        }
+        try {
+            Base64.getDecoder().decode(texture);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Textura de cabeza no válida: " + texture, ex);
+        }
+        return texture;
     }
 
     // ─── Leather armor ──────────────────────────────────────────

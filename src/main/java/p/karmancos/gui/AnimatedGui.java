@@ -23,6 +23,8 @@ public class AnimatedGui extends BaseGui {
     private boolean loop = true;
     private boolean paused = false;
     private int lastRenderedFrameSize = 0;
+    /** Ticks left before the visible frame is replaced. */
+    private long holdTicks = 0;
     private Runnable onAnimationComplete;
 
     public AnimatedGui(Plugin plugin, int rows, Component title) {
@@ -112,13 +114,20 @@ public class AnimatedGui extends BaseGui {
      */
     public void resume() {
         paused = false;
+        if (animationTask == null && !viewers.isEmpty()) {
+            startAnimation();
+        }
     }
 
     /**
      * Toggle pause state
      */
     public void togglePause() {
-        paused = !paused;
+        if (paused) {
+            resume();
+        } else {
+            pause();
+        }
     }
 
     /**
@@ -131,7 +140,8 @@ public class AnimatedGui extends BaseGui {
     @Override
     public void open(Player player) {
         super.open(player);
-        if (!paused) {
+        // A second viewer joins the running animation instead of restarting it
+        if (!paused && animationTask == null) {
             startAnimation();
         }
     }
@@ -149,6 +159,7 @@ public class AnimatedGui extends BaseGui {
 
         paused = false;
         currentFrame = firstFrameKey();
+        holdTicks = 0;
 
         animationTask = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             if (viewers.isEmpty()) {
@@ -158,18 +169,15 @@ public class AnimatedGui extends BaseGui {
 
             if (paused) return;
 
-            updateFrame();
-
-            int delay = frameDelays.getOrDefault(currentFrame, 0);
-            if (delay > 0) {
-                paused = true;
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    paused = false;
-                    advanceFrame();
-                }, delay);
-            } else {
+            if (holdTicks > 0) {
+                holdTicks -= period;
+                if (holdTicks > 0) return;
                 advanceFrame();
+                if (animationTask == null) return; // finished
             }
+
+            updateFrame();
+            holdTicks = Math.max(period, frameDelays.getOrDefault(currentFrame, 0));
         }, 0L, period);
     }
 

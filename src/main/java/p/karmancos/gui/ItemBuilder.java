@@ -349,7 +349,10 @@ public class ItemBuilder {
 
     // ─── Build ──────────────────────────────────────────────────
 
+    /**
+     * Build the item. Each call returns an independent copy.
+     */
     public ItemStack build() {
-        return item;
+        return item.clone();
     }
 }

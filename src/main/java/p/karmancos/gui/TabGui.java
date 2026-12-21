@@ -82,7 +82,7 @@ public class TabGui extends BaseGui {
 
         // Switch to first available tab if current was removed
         if (index == currentTab && !tabs.isEmpty()) {
-            currentTab = tabs.keySet().stream().findFirst().orElse(0);
+            currentTab = tabs.keySet().stream().min(Integer::compareTo).orElse(0);
         }
     }
 
@@ -233,7 +233,7 @@ public class TabGui extends BaseGui {
 
                 GuiItem tabButton = new GuiItem(builder.build(), event -> {
                     if (targetTab != currentTab) {
-                        openTab(player, targetTab);
+                        openTab((Player) event.getWhoClicked(), targetTab);
                     }
                 }).onBedrockClick(bedrockPlayer -> {
                     if (targetTab != currentTab) {

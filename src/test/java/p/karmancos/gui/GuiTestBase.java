@@ -31,6 +31,10 @@ abstract class GuiTestBase {
 
     @AfterEach
     void stopServer() {
+        // MockBukkit no lanza PluginDisableEvent, así que limpiamos el registro a mano
+        for (Plugin loaded : server.getPluginManager().getPlugins()) {
+            KarmancosUI.handleDisable(loaded);
+        }
         MockBukkit.unmock();
     }
 

@@ -1,7 +1,6 @@
 package p.karmancos.gui;
 
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.*;
@@ -9,6 +8,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.NotNull;
 import p.karmancos.gui.bedrock.BedrockFormOptions;
@@ -65,8 +65,7 @@ public abstract class BaseGui implements InventoryHolder {
         this.rows = Math.max(1, Math.min(6, rows));
         this.title = title;
         this.items = new ConcurrentHashMap<>();
-        this.inventory = Bukkit.createInventory(this, this.rows * 9,
-                LegacyComponentSerializer.legacySection().serialize(title));
+        this.inventory = Bukkit.createInventory(this, this.rows * 9, title);
         this.type = InventoryType.CHEST;
     }
 
@@ -79,8 +78,7 @@ public abstract class BaseGui implements InventoryHolder {
         this.title = title;
         this.rows = 0;
         this.items = new ConcurrentHashMap<>();
-        this.inventory = Bukkit.createInventory(this, type,
-                LegacyComponentSerializer.legacySection().serialize(title));
+        this.inventory = Bukkit.createInventory(this, type, title);
     }
 
     public BaseGui(InventoryType type, String title) {
@@ -93,36 +91,55 @@ public abstract class BaseGui implements InventoryHolder {
         this.plugin = plugin;
     }
 
+    /**
+     * Plugin used to schedule tasks: the injected one, the one registered through
+     * {@link KarmancosUI#register(Plugin)} or the plugin that contains this library.
+     */
     protected Plugin getPlugin() {
         if (plugin != null) return plugin;
-        Plugin[] plugins = Bukkit.getPluginManager().getPlugins();
-        for (Plugin p : plugins) {
-            if (p.isEnabled()) {
-                this.plugin = p;
-                return p;
-            }
+        Plugin registered = KarmancosUI.getPlugin();
+        if (registered != null) return registered;
+        try {
+            return JavaPlugin.getProvidingPlugin(BaseGui.class);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return null;
         }
-        return null;
     }
 
     // ─── Item management ────────────────────────────────────────
 
     /**
-     * Set an item at a specific slot.
+     * Set an item at a specific slot. A null item clears the slot.
+     * Slots used by an {@link InputSlot} are left untouched.
      */
     public void setItem(int slot, GuiItem item) {
-        if (slot < 0 || slot >= inventory.getSize()) return;
+        if (slot < 0 || slot >= inventory.getSize() || inputSlots.containsKey(slot)) return;
+        if (item == null) {
+            removeItem(slot);
+            return;
+        }
         items.put(slot, item);
         slotUpdateTimestamps.put(slot, System.currentTimeMillis());
 
-        try {
-            ItemStack itemStack = item.getItemStack(null);
-            if (itemStack != null) {
-                inventory.setItem(slot, itemStack);
-            }
-        } catch (Exception e) {
-            // Item provider requires player — resolved on open()
+        Player viewer = firstViewer();
+        if (viewer != null) {
+            inventory.setItem(slot, item.getItemStack(viewer));
+            return;
         }
+        try {
+            inventory.setItem(slot, item.getItemStack(null));
+        } catch (RuntimeException e) {
+            // Item provider requires player — resolved on open()
+            inventory.setItem(slot, null);
+        }
+    }
+
+    private Player firstViewer() {
+        for (UUID viewerId : viewers) {
+            Player viewer = Bukkit.getPlayer(viewerId);
+            if (viewer != null) return viewer;
+        }
+        return null;
     }
 
     /**
@@ -191,9 +208,13 @@ public abstract class BaseGui implements InventoryHolder {
      * Add an item to the first empty slot.
      */
     public void addItem(GuiItem item) {
-        int slot = inventory.firstEmpty();
-        if (slot != -1) {
-            setItem(slot, item);
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            ItemStack is = inventory.getItem(slot);
+            if (!items.containsKey(slot) && !inputSlots.containsKey(slot)
+                    && (is == null || is.getType().isAir())) {
+                setItem(slot, item);
+                return;
+            }
         }
     }
 
@@ -203,7 +224,8 @@ public abstract class BaseGui implements InventoryHolder {
     public void fill(GuiItem item) {
         for (int i = 0; i < inventory.getSize(); i++) {
             ItemStack is = inventory.getItem(i);
-            if (is == null || is.getType().isAir()) {
+            // A registered item may still be invisible because it needs a player to render
+            if (!items.containsKey(i) && (is == null || is.getType().isAir())) {
                 setItem(i, item);
             }
         }
@@ -377,10 +399,7 @@ public abstract class BaseGui implements InventoryHolder {
      */
     public void open(Player player) {
         for (Map.Entry<Integer, GuiItem> entry : items.entrySet()) {
-            ItemStack itemStack = entry.getValue().getItemStack(player);
-            if (itemStack != null) {
-                inventory.setItem(entry.getKey(), itemStack);
-            }
+            inventory.setItem(entry.getKey(), entry.getValue().getItemStack(player));
         }
         // Render input slots (real item or placeholder) on top of static items
         renderInputSlots();
@@ -388,9 +407,24 @@ public abstract class BaseGui implements InventoryHolder {
         viewers.add(player.getUniqueId());
         player.openInventory(inventory);
 
+        // Reopening the same menu fires a close event that removes the viewer, and another
+        // plugin may cancel the opening: trust what the player is really looking at.
+        if (!isViewing(player)) {
+            viewers.remove(player.getUniqueId());
+            return;
+        }
+        viewers.add(player.getUniqueId());
+
         if (autoUpdate && updateTask == null) {
             startAutoUpdate();
         }
+    }
+
+    /**
+     * Whether the player is looking at this inventory right now.
+     */
+    public boolean isViewing(Player player) {
+        return inventory.equals(player.getOpenInventory().getTopInventory());
     }
 
     /**
@@ -444,7 +478,7 @@ public abstract class BaseGui implements InventoryHolder {
     }
 
     /**
-     * Close the GUI for a specific player.
+     * Close the GUI for a specific player, even when {@link #setPreventClose(boolean)} is enabled.
      */
     public void close(Player player) {
         viewers.remove(player.getUniqueId());
@@ -492,10 +526,7 @@ public abstract class BaseGui implements InventoryHolder {
         for (Map.Entry<Integer, GuiItem> entry : items.entrySet()) {
             // Skip slots occupied by an InputSlot so we don't overwrite the player's item
             if (inputSlots.containsKey(entry.getKey())) continue;
-            ItemStack itemStack = entry.getValue().getItemStack(player);
-            if (itemStack != null) {
-                inventory.setItem(entry.getKey(), itemStack);
-            }
+            inventory.setItem(entry.getKey(), entry.getValue().getItemStack(player));
         }
         renderInputSlots();
     }
@@ -505,7 +536,7 @@ public abstract class BaseGui implements InventoryHolder {
      */
     public void setAutoUpdate(boolean autoUpdate, long intervalTicks) {
         this.autoUpdate = autoUpdate;
-        this.updateInterval = intervalTicks;
+        this.updateInterval = Math.max(1, intervalTicks);
 
         if (autoUpdate && !viewers.isEmpty() && updateTask == null) {
             startAutoUpdate();
@@ -559,6 +590,10 @@ public abstract class BaseGui implements InventoryHolder {
         this.allowDrag = allow;
     }
 
+    /**
+     * Reopen the menu when the player closes it by hand. Closing it from code or
+     * opening another inventory still works.
+     */
     public void setPreventClose(boolean preventClose) {
         this.preventClose = preventClose;
     }
@@ -696,11 +731,11 @@ public abstract class BaseGui implements InventoryHolder {
         Player player = (Player) event.getPlayer();
         viewers.remove(player.getUniqueId());
 
-        if (preventClose && player.isOnline()) {
+        if (preventClose && event.getReason() == InventoryCloseEvent.Reason.PLAYER) {
             Plugin p = getPlugin();
             if (p != null) {
                 Bukkit.getScheduler().runTaskLater(p, () -> {
-                    if (player.isOnline()) {
+                    if (player.isOnline() && KarmancosUI.getOpenGui(player) == null) {
                         open(player);
                     }
                 }, 1L);

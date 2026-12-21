@@ -44,7 +44,11 @@ gui.openAdaptive(player, options);
 - `openAdaptive(player)` sends a Bedrock form when possible, otherwise opens the classic inventory.
 - `tryOpenBedrockForm(player)` only attempts the Bedrock form and returns whether it was sent.
 - `GuiItem#onBedrockClick(player -> ...)` registers an action that can run from a form.
+- `GuiItem#onPress(click -> ...)` runs on Java inventories and Bedrock forms alike. Prefer it for new code.
+- `GuiItem#setBedrockName(name)` and `GuiItem#setBedrockImageUrl(url)` customize the form button.
 
-Bedrock forms do not create Bukkit `InventoryClickEvent` instances. Existing Java inventory callbacks still work for Java players, but Bedrock-specific actions should be registered with `onBedrockClick`.
+Only items with an `onPress` or `onBedrockClick` action become form buttons, so decoration is skipped.
+
+Bedrock forms do not create Bukkit `InventoryClickEvent` instances. Existing Java inventory callbacks still work for Java players, but Bedrock-specific actions should be registered with `onPress` or `onBedrockClick`. When an item has both, the form uses `onBedrockClick`.
 
 `PagedGui` prepares the current page before translation, and its previous/next navigation buttons reopen the updated Bedrock form automatically.

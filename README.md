@@ -1,295 +1,278 @@
-# KarmancosUI Library
+# KarmancosUI
 
-Una librería avanzada para crear interfaces gráficas (GUIs) en plugins de Minecraft usando Paper/Spigot.
+[![Maven Build](https://github.com/Spinnin34/KarmancosUI/actions/workflows/maven.yml/badge.svg)](https://github.com/Spinnin34/KarmancosUI/actions/workflows/maven.yml)
 
-## Características
+Librería para crear menús de Minecraft en plugins de Paper: dibujas el menú con texto, pones los botones y lo abres.
 
-- ✅ **BaseGui** - Clase base para crear GUIs personalizadas
-- ✅ **PagedGui** - GUIs con sistema de paginación
-- ✅ **ScrollGui** - GUIs con desplazamiento
-- ✅ **AnimatedGui** - GUIs con animaciones frame-by-frame
-- ✅ **TabGui** - GUIs con pestañas
-- ✅ **VirtualInventory** - Inventarios virtuales
-- ✅ **GuiBuilder** - Constructor fluido para crear GUIs fácilmente
-- ✅ **Auto-update system** - Sistema de actualización automática de elementos
-- ✅ **Event handling** - Manejo de eventos de clic, drag, apertura y cierre
+```java
+Menu.create("&8Tienda",
+        "#########",
+        "#...D...#",
+        "####X####")
+    .bind('#', Material.GRAY_STAINED_GLASS_PANE)
+    .bind('D', GuiItem.of(Material.DIAMOND, "&bDiamante", "&7Precio: &f100")
+        .onPress(click -> click.message("&a¡Comprado!")))
+    .bind('X', Buttons.close())
+    .open(player);
+```
+
+Los clics se cancelan solos, los items no se pueden sacar del menú y el mismo código sirve para jugadores de Java y de Bedrock.
+
+## Índice
+
+- [Instalación](#instalación)
+- [¿Qué clase uso?](#qué-clase-uso)
+- [Items y clics](#items-y-clics)
+- [Botones listos para usar](#botones-listos-para-usar)
+- [Ir y volver entre menús](#ir-y-volver-entre-menús)
+- [Confirmar y preguntar](#confirmar-y-preguntar)
+- [Listas con páginas](#listas-con-páginas)
+- [Menús en YAML](#menús-en-yaml)
+- [Bedrock](#bedrock)
+- [Consejos](#consejos)
 
 ## Instalación
 
-### Opción 1: Usando Maven
+Requiere **Java 21** y **Paper 1.21.4** o superior. No funciona en Spigot.
 
-Agrega lo siguiente a tu `pom.xml`:
+1. Descarga el código e instálalo en tu Maven local:
 
-```xml
-<dependency>
-    <groupId>p.karmancos</groupId>
-    <artifactId>karmancosui</artifactId>
-    <version>1.0.0</version>
-</dependency>
-```
+   ```
+   mvn install
+   ```
 
-### Opción 2: Copiar JAR manualmente
+2. Añádelo a tu `pom.xml`:
 
-1. Descarga `karmancosui-1.0.0.jar` de la carpeta `target`
-2. Agrega el JAR a la carpeta `libs` de tu proyecto
-3. Configura tu IDE para que reconozca la librería
+   ```xml
+   <dependency>
+       <groupId>p.karmancos</groupId>
+       <artifactId>karmancosui</artifactId>
+       <version>1.1.0</version>
+   </dependency>
+   ```
 
-## Uso Rápido
+3. Incluye la librería dentro de tu plugin con `maven-shade-plugin`. Cambia `com.tuplugin` por tu paquete; así no choca con otros plugins que también la usen:
 
-### Registrar el listener
+   ```xml
+   <plugin>
+       <groupId>org.apache.maven.plugins</groupId>
+       <artifactId>maven-shade-plugin</artifactId>
+       <version>3.6.0</version>
+       <executions>
+           <execution>
+               <phase>package</phase>
+               <goals><goal>shade</goal></goals>
+               <configuration>
+                   <relocations>
+                       <relocation>
+                           <pattern>p.karmancos.gui</pattern>
+                           <shadedPattern>com.tuplugin.libs.gui</shadedPattern>
+                       </relocation>
+                   </relocations>
+               </configuration>
+           </execution>
+       </executions>
+   </plugin>
+   ```
 
-```java
-@Override
-public void onEnable() {
-    KarmancosUI.register(this);
-}
-```
+4. Regístrala una vez en tu plugin:
 
-### Crear un GUI básico
+   ```java
+   @Override
+   public void onEnable() {
+       KarmancosUI.register(this);
+   }
+   ```
 
-```java
-import p.karmancos.gui.*;
-import org.bukkit.entity.Player;
+## ¿Qué clase uso?
 
-public class MiGui extends BaseGui {
-    public MiGui() {
-        super(3, "Mi Primer GUI");
-    }
-    
-    public static void abrir(Player player) {
-        MiGui gui = new MiGui();
-        
-        // Agregar items
-        gui.setItem(0, new GuiItem(
-            new ItemBuilder(Material.DIAMOND).setDisplayName("&bDiamante").build(),
-            event -> {
-                player.sendMessage("¡Hiciste clic en el diamante!");
-            }
-        ));
-        
-        gui.open(player);
-    }
-}
-```
+| Quiero... | Uso |
+|---|---|
+| Un menú normal | `Menu` |
+| Una lista con páginas y búsqueda | `PagedGui` |
+| Una lista con desplazamiento | `ScrollGui` |
+| Pestañas | `TabGui` |
+| Una animación | `AnimatedGui` |
+| Un cofre donde guardar items | `VirtualInventory` |
+| Una pregunta de sí o no | `ConfirmMenu` |
+| Pedir un texto | `ChatPrompt` |
+| Menús que se editan sin programar | `YamlMenus` |
 
-### Usar GuiBuilder
+En [examples/GuiExamples.java](examples/GuiExamples.java) hay un ejemplo de casi todos.
 
-```java
-BaseGui gui = new GuiBuilder()
-    .setRows(6)
-    .setTitle("Mi GUI")
-    .setPaged(true)
-    .build();
-
-gui.setItem(0, new GuiItem(
-    new ItemBuilder(Material.GOLD_BLOCK).setDisplayName("&6Oro").build(),
-    event -> handleClick(event)
-));
-
-gui.open(player);
-```
-
-### Crear un GUI con paginación
+## Items y clics
 
 ```java
-List<GuiItem> items = new ArrayList<>();
-// ... agregar items
+// Item fijo
+GuiItem.of(Material.EMERALD, "&aComprar", "&7Precio: 100")
 
+// Item distinto para cada jugador, que se redibuja al refrescar
+GuiItem.dynamic(player -> ItemBuilder.of(Material.PAPER).name("&e" + player.getName()).build())
+
+// Decoración sin nombre
+GuiItem.filler(Material.BLACK_STAINED_GLASS_PANE)
+```
+
+`onPress` recibe un `GuiClick` con lo que sueles necesitar:
+
+```java
+item.onPress(click -> {
+    if (click.isRight()) { ... }   // también isLeft() e isShift()
+    click.player();                // el jugador
+    click.message("&aHola");       // mensaje con colores
+    click.sound("ui.button.click");
+    click.refresh();               // redibuja el menú
+    click.open(otroMenu);
+    click.back();
+    click.close();
+});
+```
+
+Condiciones y límites:
+
+```java
+item.requirePermission("tienda.vip")              // todos lo ven, solo algunos lo usan
+    .onDenied(p -> p.sendMessage("Solo VIP"))
+    .visibleWhen(p -> p.getLevel() >= 10)         // oculto para los demás
+    .setCooldown(1000)                            // milisegundos entre clics
+    .setClickSound(Sound.UI_BUTTON_CLICK);
+```
+
+Los textos aceptan `&a`, `&#ff8800` y MiniMessage (`<gradient:red:blue>texto</gradient>`).
+
+## Botones listos para usar
+
+Leen y guardan el valor con las funciones que les pasas:
+
+```java
+Buttons.toggle("&ePvP", p -> datos.pvp(p), (p, activo) -> datos.setPvp(p, activo));
+
+Buttons.cycle(Material.BOOK, "&eIdioma", List.of("Español", "English"),
+        p -> datos.idioma(p), (p, idioma) -> datos.setIdioma(p, idioma));
+
+Buttons.counter(Material.EMERALD, "&eCantidad", 1, 64,
+        p -> datos.cantidad(p), (p, cantidad) -> datos.setCantidad(p, cantidad));
+
+Buttons.back();
+Buttons.close();
+```
+
+## Ir y volver entre menús
+
+Abre los menús con `click.open(...)` y pon `Buttons.back()` donde quieras. La librería recuerda el camino:
+
+```java
+Menu.create("&8Principal", "....O....")
+    .bind('O', Buttons.open(GuiItem.of(Material.COMPARATOR, "&bOpciones"), p -> crearOpciones(p)));
+```
+
+## Confirmar y preguntar
+
+```java
+click.open(ConfirmMenu.create("&c¿Borrar tu casa?")
+    .onConfirm(p -> casas.borrar(p)));
+```
+
+Al responder se vuelve al menú anterior. Cerrar sin elegir cuenta como cancelar.
+
+```java
+ChatPrompt.create("&eEscribe el nombre de tu casa:")
+    .validate(texto -> texto.length() <= 16, "&cMáximo 16 letras")
+    .onCancel(p -> menu.open(p))
+    .ask(player, texto -> casas.crear(player, texto));
+```
+
+Nadie más ve la respuesta, y llega en el hilo principal.
+
+## Listas con páginas
+
+```java
 PagedGui gui = PagedGui.builder()
-    .setRows(6)
-    .setTitle("Items Paginados")
-    .setContent(items)
+    .setTitle("&8Jugadores &7(%page%/%total%)")
     .setStructure(
-        "# # # # # # # # #",
-        "# . . . . . . . #",
-        "# . . . . . . . #",
-        "# . . . . . . . #",
-        "# . . . . . . . #",
-        "# # < P > # # # #"
-    )
-    .addIngredient('#', new GuiItem(
-        new ItemBuilder(Material.GRAY_STAINED_GLASS_PANE).setDisplayName("&7").build()
-    ))
-    .addIngredient('<', new GuiItem(
-        new ItemBuilder(Material.ARROW).setDisplayName("&7Anterior").build()
-    ))
-    .addIngredient('>', new GuiItem(
-        new ItemBuilder(Material.ARROW).setDisplayName("&7Siguiente").build()
-    ))
-    .build();
-
-gui.open(player);
-```
-
-### Crear un GUI animado
-
-```java
-AnimatedGui gui = new AnimatedGui(plugin, 3, "GUI Animado");
-
-// Frame 0
-List<GuiItem> frame0 = new ArrayList<>();
-frame0.add(new GuiItem(new ItemBuilder(Material.DIAMOND).setDisplayName("&bFrame 1").build()));
-gui.addFrame(0, frame0, 20); // 20 ticks de duración
-
-// Frame 1
-List<GuiItem> frame1 = new ArrayList<>();
-frame1.add(new GuiItem(new ItemBuilder(Material.GOLD_BLOCK).setDisplayName("&6Frame 2").build()));
-gui.addFrame(1, frame1, 20);
-
-gui.setLoop(true);
-gui.setOnAnimationComplete(() -> {
-    System.out.println("Animación completada");
-});
-
-gui.open(player);
-```
-
-## Componentes Principales
-
-### GuiItem
-Representa un item en el GUI con soporte para eventos de clic.
-
-```java
-GuiItem item = new GuiItem(itemStack, event -> {
-    // Manejar clic
-    event.setCancelled(true);
-    event.getWhoClicked().sendMessage("¡Click!");
-});
-```
-
-### ItemBuilder
-Constructor fluido para crear ItemStacks fácilmente.
-
-```java
-ItemStack item = new ItemBuilder(Material.DIAMOND)
-    .setDisplayName("&bMi Diamante")
-    .setLore("&7Descripción")
-    .setAmount(1)
-    .addEnchantment(Enchantment.UNBREAKING, 3)
+        "#########",
+        "#.......#",
+        "#.......#",
+        "V#<#P#>#S")
+    .addIngredient('#', GuiItem.filler(Material.BLACK_STAINED_GLASS_PANE))
+    .addIngredient('V', Buttons.back())
+    .addSearchButton('S')
+    .setEmptyItem(GuiItem.of(Material.BARRIER, "&cNo hay resultados"))
+    .setItems(Bukkit.getOnlinePlayers(), p -> GuiItem.of(Material.PAPER, p.getName()))
     .build();
 ```
 
-### Actualizaciones Automáticas
+`.` es el contenido, `<` y `>` cambian de página y `P` muestra la página actual.
 
 ```java
-BaseGui gui = ...;
-
-// Habilitar actualización automática cada 20 ticks
-gui.setAutoUpdate(true, 20L);
-
-// Establecer prioridad de actualización
-gui.setUpdatePriority(UpdatePriority.HIGH);
-
-// Actualizar un slot específico
-gui.updateSlot(5);
-
-// Actualizar para un jugador específico
-gui.updateSlot(5, player);
+gui.search("diamante");         // busca en nombre y lore; search(null) lo quita
+gui.setOrder(comparador);       // cambia el orden sin tocar el contenido
+gui.loadContent(() -> leerDeLaBaseDeDatos());   // fuera del hilo principal
 ```
 
-## API Completa
-
-### BaseGui
-- `setItem(slot, GuiItem)`
-- `setItem(row, col, GuiItem)`
-- `removeItem(slot)`
-- `getItem(slot)`
-- `updateSlot(slot)`
-- `updateForPlayer(player)`
-- `setAutoUpdate(boolean, intervalTicks)`
-- `open(player)`
-- `close(player)`
-- `fill(GuiItem)`
-- `fillBorder(GuiItem)`
-- `fillRow(row, GuiItem)`
-- `fillColumn(col, GuiItem)`
-- `fillArea(startRow, startCol, endRow, endCol, GuiItem)`
-- `setCloseAction(Consumer)`
-- `setOpenAction(Consumer)`
-- `setOutsideClickAction(Consumer)`
-- `setPlayerInventoryClickAction(Consumer)`
-- `setDragAction(Consumer)`
-- `setPreventClose(boolean)`
-- `setAllowPlayerInventoryClick(boolean)`
-- `setAllowDrag(boolean)`
-
-## Documentacion Bedrock
-
-Consulta [BEDROCK-FORMS.md](BEDROCK-FORMS.md) para ejemplos completos de `openAdaptive`, `BedrockFormOptions` y `onBedrockClick`.
-
-## Requisitos
-
-- **Java 21+**
-- **Paper/Spigot 1.21.4+**
-
-## Estructura de Archivos Generados
-
-```
-target/
-├── karmancosui-1.0.0.jar           # JAR compilado (usar en plugins)
-├── karmancosui-1.0.0-sources.jar   # Código fuente
-└── karmancosui-1.0.0-javadoc.jar   # Documentación
-```
-
-## Próximos Pasos
-
-Para usar esta librería en tus plugins:
-
-1. **Maven**: Agrega la dependencia al `pom.xml`
-2. **Gradle**: Agrega a `build.gradle`
-3. **Manual**: Copia el JAR a la carpeta `libs`
-
-## Bedrock Forms
-
-KarmancosUI puede traducir un menu normal a un `SimpleForm` de Bedrock cuando el jugador entra con Geyser/Floodgate.
-No necesitas tener Floodgate para que el plugin arranque: si Geyser/Floodgate no estan instalados, se abre el inventario Java normal.
+## Menús en YAML
 
 ```java
-import p.karmancos.gui.*;
-import p.karmancos.gui.bedrock.BedrockFormOptions;
+YamlMenus menus = new YamlMenus(this);
+menus.registerAction("dar", (click, texto) -> dar(click.player(), texto)); // opcional
+menus.setPlaceholders(PlaceholderAPI::setPlaceholders);                    // opcional
+menus.loadFolder(new File(getDataFolder(), "menus"));
 
-BaseGui gui = new BaseGui(3, "&bTienda") {};
-
-gui.setItem(0, new GuiItem(
-    new ItemBuilder(Material.DIAMOND)
-        .setDisplayName("&bComprar diamante")
-        .setLore("&7Precio: &f100 monedas")
-        .build()
-).onClick(event -> {
-    // Accion Java normal
-}).onBedrockClick(player -> {
-    // Accion equivalente para Bedrock Forms
-    player.sendMessage("Compraste desde un form de Bedrock");
-}));
-
-gui.openAdaptive(player);
+menus.open(player, "tienda");   // menus/tienda.yml
 ```
 
-Opciones de traduccion:
-
-```java
-BedrockFormOptions options = BedrockFormOptions.defaults()
-    .setContent("Selecciona una opcion")
-    .setIncludeLore(true)
-    .setIncludeSlotNumbers(false)
-    .setFallbackToJavaInventory(true)
-    .setTranslator((text, locale) -> miSistemaDeIdiomas.traducir(text, locale));
-
-gui.openAdaptive(player, options);
+```yaml
+title: "&8Tienda de %player%"
+layout:
+  - "#########"
+  - "#...D...#"
+  - "#########"
+items:
+  "#":
+    material: GRAY_STAINED_GLASS_PANE
+    name: " "
+  D:
+    material: DIAMOND
+    name: "&bDiamante gratis"
+    lore: ["&7Clic para recibirlo"]
+    cooldown: 1000
+    actions:
+      - "[console] give %player% diamond 1"
+      - "[message] &a¡Disfrútalo!"
+      - "[close]"
 ```
 
-Notas:
+| Acción | Qué hace |
+|---|---|
+| `[message] texto` | Envía un mensaje al jugador |
+| `[player] comando` | El jugador ejecuta un comando |
+| `[console] comando` | La consola ejecuta un comando |
+| `[sound] nombre` | Reproduce un sonido |
+| `[open] menu` | Abre otro menú YAML |
+| `[back]` `[refresh]` `[close]` | Volver, redibujar o cerrar |
 
-- `open(player)` mantiene el inventario clasico.
-- `openAdaptive(player)` intenta Bedrock Form y si no puede usa inventario clasico.
-- Los callbacks de inventario usan `InventoryClickEvent`; Bedrock Forms no generan ese evento. Para botones Bedrock usa `onBedrockClick(player -> ...)`.
-- `PagedGui` refresca la pagina antes de traducir y sus botones anterior/siguiente funcionan tambien en form.
+Todas las opciones están comentadas en [examples/tienda.yml](examples/tienda.yml). Si un archivo tiene un error, la consola dice dónde está y los demás se cargan igual. Para recargar, vuelve a llamar a `loadFolder`.
+
+> No uses en `[console]` variables cuyo texto puedan escribir los jugadores: podrían colar otro comando.
+
+## Bedrock
+
+Con Geyser o Floodgate, `gui.openAdaptive(player)` muestra el menú como formulario a los jugadores de Bedrock y como inventario a los demás. `onPress` funciona en ambos. Más detalles en [BEDROCK-FORMS.md](BEDROCK-FORMS.md).
+
+## Consejos
+
+- **Crea un menú nuevo por jugador** si el contenido depende de quién lo mira. Todos los que abren el mismo objeto comparten items, página y búsqueda.
+- `setPreventClose(true)` (o `Menu#locked`) impide cerrar con ESC, pero `click.close()` sigue funcionando.
+- Para cambiar un menú abierto, modifica los items con `setItem` o llama a `update()`.
+
+## Desarrollo
+
+```
+mvn verify
+```
+
+Compila la librería y ejecuta las pruebas en un servidor simulado con MockBukkit. Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencia
 
-MIT License
-
-## Soporte
-
-Para reportar problemas o sugerencias, contacta con el desarrollador.
-
+[Apache 2.0](LICENSE)

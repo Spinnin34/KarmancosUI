@@ -1,5 +1,7 @@
 package p.karmancos.gui;
 
+import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -7,6 +9,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.Plugin;
 
@@ -58,6 +61,22 @@ public class GuiListener implements Listener {
     public void onOpen(InventoryOpenEvent event) {
         if (isActive() && event.getInventory().getHolder() instanceof BaseGui gui) {
             gui.handleOpen(event);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onChat(AsyncChatEvent event) {
+        String text = PlainTextComponentSerializer.plainText().serialize(event.message());
+        if (isActive() && ChatPrompt.receive(event.getPlayer(), text)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        if (isActive()) {
+            ChatPrompt.cancel(event.getPlayer());
+            MenuHistory.forget(event.getPlayer());
         }
     }
 

@@ -24,6 +24,16 @@ public final class Buttons {
         return GuiItem.of(Material.BARRIER, "&cCerrar").onPress(GuiClick::close);
     }
 
+    /** Botón que vuelve al menú anterior, o cierra si no hay ninguno. */
+    public static GuiItem back() {
+        return GuiItem.of(Material.ARROW, "&eVolver").onPress(GuiClick::back);
+    }
+
+    /** Botón que abre otro menú. Se crea en cada clic, así que siempre está actualizado. */
+    public static GuiItem open(GuiItem item, Function<Player, BaseGui> menu) {
+        return item.onPress(click -> click.open(menu.apply(click.player())));
+    }
+
     /**
      * Interruptor activado/desactivado.
      *

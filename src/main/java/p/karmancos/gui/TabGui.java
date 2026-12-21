@@ -53,6 +53,7 @@ public class TabGui extends BaseGui {
             return;
         }
         tabs.put(index, gui);
+        gui.setContainer(this);
         tabNames.put(index, name == null ? "Tab " + (index + 1) : name);
 
         while (tabIcons.size() <= index) {
@@ -74,7 +75,10 @@ public class TabGui extends BaseGui {
      * Remove a tab
      */
     public void removeTab(int index) {
-        tabs.remove(index);
+        BaseGui removed = tabs.remove(index);
+        if (removed != null) {
+            removed.setContainer(null);
+        }
         tabNames.remove(index);
         if (index < tabIcons.size()) {
             tabIcons.set(index, null);

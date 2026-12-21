@@ -5,6 +5,8 @@ import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import p.karmancos.gui.utils.ColorTranslator;
 
+import java.util.function.Consumer;
+
 /**
  * Un clic sobre un item, con atajos para lo que casi siempre se hace después.
  * Funciona igual en inventarios de Java y en formularios de Bedrock.
@@ -88,8 +90,33 @@ public final class GuiClick {
         }
     }
 
-    /** Abre otro menú, como formulario si el clic vino de Bedrock. */
+    /**
+     * Abre otro menú, como formulario si el clic vino de Bedrock, y recuerda el actual
+     * para poder volver con {@link #back()}.
+     */
     public void open(BaseGui next) {
+        if (gui != null) {
+            MenuHistory.navigate(player, gui, next);
+        }
+        show(next);
+    }
+
+    /** Vuelve al menú anterior. Si no hay ninguno, cierra el actual. */
+    public void back() {
+        BaseGui previous = MenuHistory.goBack(player, gui);
+        if (previous != null) {
+            show(previous);
+        } else {
+            close();
+        }
+    }
+
+    /** Cierra el menú y pide un texto por el chat. Ver {@link ChatPrompt} para más opciones. */
+    public void ask(String question, Consumer<String> answer) {
+        ChatPrompt.create(question).ask(player, answer);
+    }
+
+    private void show(BaseGui next) {
         if (isBedrock()) {
             next.openAdaptive(player);
         } else {

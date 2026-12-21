@@ -58,6 +58,8 @@ public abstract class BaseGui implements InventoryHolder {
     protected final Map<Integer, Long> slotUpdateTimestamps = new ConcurrentHashMap<>();
     protected UpdatePriority updatePriority = UpdatePriority.NORMAL;
     protected Plugin plugin;
+    /** Menu that contains this one, such as the TabGui of a tab. */
+    private BaseGui container;
 
     // ─── Constructors ───────────────────────────────────────────
 
@@ -104,6 +106,17 @@ public abstract class BaseGui implements InventoryHolder {
         } catch (IllegalArgumentException | IllegalStateException ex) {
             return null;
         }
+    }
+
+    // ─── Navigation ─────────────────────────────────────────────
+
+    void setContainer(BaseGui container) {
+        this.container = container;
+    }
+
+    /** The menu to open in order to come back here. */
+    BaseGui navigationTarget() {
+        return container != null ? container.navigationTarget() : this;
     }
 
     // ─── Item management ────────────────────────────────────────

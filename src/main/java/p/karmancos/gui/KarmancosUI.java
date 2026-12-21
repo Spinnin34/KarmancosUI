@@ -72,6 +72,7 @@ public final class KarmancosUI {
                 gui.close(player);
             }
         }
+        ChatPrompt.forgetAll(plugin);
         synchronized (KarmancosUI.class) {
             REGISTERED.remove(plugin);
         }

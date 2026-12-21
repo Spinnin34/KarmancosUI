@@ -4,12 +4,18 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
@@ -82,114 +88,163 @@ public class VirtualInventory extends BaseGui {
 
     @Override
     public void handleClick(InventoryClickEvent event) {
-        if (event.getClickedInventory() == inventory) {
-            int slot = event.getSlot();
-            ItemStack clicked = cloneOrNull(event.getCurrentItem());
-            ItemStack cursor = event.getCursor();
+        if (event.getClickedInventory() == null || !(event.getWhoClicked() instanceof Player player)) {
+            super.handleClick(event);
+            return;
+        }
 
-            // Check filter
-            if (cursor != null && !cursor.getType().isAir()) {
-                if (itemFilter != null && !itemFilter.test(cursor)) {
-                    event.setCancelled(true);
-                    return;
-                }
-            }
+        boolean clickedMenu = event.getClickedInventory() == inventory;
+        GuiItem button = clickedMenu ? items.get(event.getSlot()) : null;
+        if (button != null) {
+            event.setCancelled(true);
+            button.handleClick(event);
+            return;
+        }
 
-            // Check custom max stack size
-            int maxStack = maxStackSizes.getOrDefault(slot, defaultMaxStackSize);
-            if (clicked != null && clicked.getAmount() > maxStack) {
-                clicked.setAmount(maxStack);
-            }
+        ItemStack incoming = findIncomingItem(event, player, clickedMenu);
+        if (incoming != null && !isAllowed(incoming)) {
+            event.setCancelled(true);
+            return;
+        }
+        // Buttons are real stacks: shift-click could merge into them and double click could collect them
+        ItemStack touched = switch (event.getAction()) {
+            case MOVE_TO_OTHER_INVENTORY -> clickedMenu ? null : event.getCurrentItem();
+            case COLLECT_TO_CURSOR -> event.getCursor();
+            default -> null;
+        };
+        if (touched != null && matchesButton(touched)) {
+            event.setCancelled(true);
+            return;
+        }
 
-            // Don't cancel - allow normal interaction
-            // But track changes
-            Plugin p = getPlugin();
-            if (p == null) return;
-            Bukkit.getScheduler().runTaskLater(p, () -> {
-                ItemStack newItem = cloneOrNull(inventory.getItem(slot));
-                int slotMaxStack = maxStackSizes.getOrDefault(slot, defaultMaxStackSize);
-                if (newItem != null && newItem.getAmount() > slotMaxStack) {
-                    newItem.setAmount(slotMaxStack);
-                    inventory.setItem(slot, newItem.clone());
-                }
+        trackChanges(player);
+    }
 
-                if (clicked != null && !clicked.getType().isAir() &&
-                    (newItem == null || newItem.getType().isAir())) {
-                    // Item removed
-                    if (onItemRemove != null && event.getWhoClicked() instanceof Player) {
-                        onItemRemove.accept((Player) event.getWhoClicked(), clicked.clone());
-                    }
-                } else if ((clicked == null || clicked.getType().isAir()) &&
-                           newItem != null && !newItem.getType().isAir()) {
-                    // Item added
-                    if (onItemAdd != null && event.getWhoClicked() instanceof Player) {
-                        onItemAdd.accept((Player) event.getWhoClicked(), newItem.clone());
-                    }
-                }
-
-                // Update stored items
-                putStoredItem(slot, newItem);
-
-                if (autoSort) {
-                    sortInventory();
-                }
-            }, 1L);
-
-            // Let GuiItem handle if present
-            GuiItem item = items.get(slot);
-            if (item != null) {
-                event.setCancelled(true);
-                item.handleClick(event);
-            }
+    @Override
+    public void handleDrag(InventoryDragEvent event) {
+        boolean touchesMenu = event.getRawSlots().stream().anyMatch(slot -> slot < inventory.getSize());
+        if (touchesMenu && !isAllowed(event.getOldCursor())) {
+            event.setCancelled(true);
+            return;
+        }
+        super.handleDrag(event);
+        if (touchesMenu && !event.isCancelled() && event.getWhoClicked() instanceof Player player) {
+            trackChanges(player);
         }
     }
 
+    /** The item this click would put inside the menu, or null. */
+    private ItemStack findIncomingItem(InventoryClickEvent event, Player player, boolean clickedMenu) {
+        if (!clickedMenu) {
+            return event.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY ? cloneOrNull(event.getCurrentItem()) : null;
+        }
+        return cloneOrNull(switch (event.getClick()) {
+            case NUMBER_KEY -> player.getInventory().getItem(event.getHotbarButton());
+            case SWAP_OFFHAND -> player.getInventory().getItemInOffHand();
+            default -> event.getAction() == InventoryAction.COLLECT_TO_CURSOR ? null : event.getCursor();
+        });
+    }
+
+    private boolean isAllowed(ItemStack item) {
+        return itemFilter == null || itemFilter.test(item);
+    }
+
+    private boolean matchesButton(ItemStack item) {
+        return items.keySet().stream()
+                .map(inventory::getItem)
+                .anyMatch(shown -> shown != null && shown.isSimilar(item));
+    }
+
+    /** Compare the contents one tick later, once Bukkit has applied the interaction. */
+    private void trackChanges(Player player) {
+        Plugin p = getPlugin();
+        if (p == null) return;
+        ItemStack[] before = getContents();
+        Bukkit.getScheduler().runTaskLater(p, () -> {
+            for (int slot = 0; slot < before.length; slot++) {
+                if (items.containsKey(slot)) continue;
+                returnExcess(player, slot);
+                notifyChange(player, before[slot], cloneOrNull(inventory.getItem(slot)));
+            }
+            syncStoredItems();
+            if (autoSort) {
+                sortInventory();
+            }
+        }, 1L);
+    }
+
+    /** Give back whatever exceeds the slot limit instead of destroying it. */
+    private void returnExcess(Player player, int slot) {
+        ItemStack item = cloneOrNull(inventory.getItem(slot));
+        int limit = maxStackSizes.getOrDefault(slot, defaultMaxStackSize);
+        if (item == null || item.getAmount() <= limit) return;
+
+        ItemStack excess = item.clone();
+        excess.setAmount(item.getAmount() - limit);
+        item.setAmount(limit);
+        inventory.setItem(slot, item);
+        player.getInventory().addItem(excess).values()
+                .forEach(left -> player.getWorld().dropItemNaturally(player.getLocation(), left));
+    }
+
+    private void notifyChange(Player player, ItemStack before, ItemStack after) {
+        if (before != null && after != null && before.isSimilar(after)) {
+            int difference = after.getAmount() - before.getAmount();
+            if (difference != 0) {
+                ItemStack changed = after.clone();
+                changed.setAmount(Math.abs(difference));
+                fire(difference > 0 ? onItemAdd : onItemRemove, player, changed);
+            }
+            return;
+        }
+        if (before != null) fire(onItemRemove, player, before);
+        if (after != null) fire(onItemAdd, player, after);
+    }
+
+    private void fire(BiConsumer<Player, ItemStack> callback, Player player, ItemStack item) {
+        if (callback != null) callback.accept(player, item.clone());
+    }
+
     /**
-     * Sort inventory by item type and amount
+     * Merge equal items and sort them by type and amount. Buttons keep their slot.
      */
     public void sortInventory() {
-        Map<ItemStack, Integer> itemCounts = new HashMap<>();
-
-        // Collect all items
-        for (int i = 0; i < inventory.getSize(); i++) {
-            ItemStack item = inventory.getItem(i);
-            if (item != null && !item.getType().isAir()) {
-                boolean found = false;
-                for (ItemStack key : itemCounts.keySet()) {
-                    if (key.isSimilar(item)) {
-                        itemCounts.put(key, itemCounts.get(key) + item.getAmount());
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    itemCounts.put(item.clone(), item.getAmount());
-                }
+        List<ItemStack> merged = new ArrayList<>();
+        List<Integer> slots = new ArrayList<>();
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            if (items.containsKey(slot)) continue;
+            slots.add(slot);
+            ItemStack item = cloneOrNull(inventory.getItem(slot));
+            if (item == null) continue;
+            ItemStack same = merged.stream().filter(item::isSimilar).findFirst().orElse(null);
+            if (same == null) {
+                merged.add(item);
+            } else {
+                same.setAmount(same.getAmount() + item.getAmount());
             }
         }
+        merged.sort(Comparator.comparing((ItemStack item) -> item.getType().name())
+                .thenComparing(ItemStack::getAmount, Comparator.reverseOrder()));
 
-        // Clear inventory
-        inventory.clear();
-        storedItems.clear();
-
-        // Re-add sorted items
-        int slot = 0;
-        for (Map.Entry<ItemStack, Integer> entry : itemCounts.entrySet()) {
-            ItemStack item = entry.getKey();
-            int amount = entry.getValue();
-
-            while (amount > 0 && slot < inventory.getSize()) {
-                int stackSize = Math.min(amount, item.getMaxStackSize());
+        Map<Integer, ItemStack> sorted = new HashMap<>();
+        Iterator<Integer> free = slots.iterator();
+        for (ItemStack item : merged) {
+            int amount = item.getAmount();
+            while (amount > 0) {
+                if (!free.hasNext()) return; // per-slot limits leave no room: keep the current order
+                int slot = free.next();
                 ItemStack stack = item.clone();
-                stack.setAmount(stackSize);
-
-                inventory.setItem(slot, stack);
-                putStoredItem(slot, stack);
-
-                amount -= stackSize;
-                slot++;
+                stack.setAmount(Math.min(amount,
+                        Math.min(item.getMaxStackSize(), maxStackSizes.getOrDefault(slot, defaultMaxStackSize))));
+                amount -= stack.getAmount();
+                sorted.put(slot, stack);
             }
         }
+
+        for (int slot : slots) {
+            inventory.setItem(slot, sorted.get(slot));
+        }
+        syncStoredItems();
     }
 
     /**
@@ -276,7 +331,9 @@ public class VirtualInventory extends BaseGui {
         super.handleOpen(event);
         // Restore items
         for (Map.Entry<Integer, ItemStack> entry : storedItems.entrySet()) {
-            inventory.setItem(entry.getKey(), cloneOrNull(entry.getValue()));
+            if (!items.containsKey(entry.getKey())) {
+                inventory.setItem(entry.getKey(), cloneOrNull(entry.getValue()));
+            }
         }
     }
 
@@ -310,7 +367,9 @@ public class VirtualInventory extends BaseGui {
     private void syncStoredItems() {
         storedItems.clear();
         for (int i = 0; i < inventory.getSize(); i++) {
-            putStoredItem(i, inventory.getItem(i));
+            if (!items.containsKey(i)) {
+                putStoredItem(i, inventory.getItem(i));
+            }
         }
     }
 

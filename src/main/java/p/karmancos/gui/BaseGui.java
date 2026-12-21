@@ -657,24 +657,19 @@ public abstract class BaseGui implements InventoryHolder {
                 item.handleClick(event);
             }
         } else if (event.getClickedInventory() == event.getWhoClicked().getInventory()) {
-            // Shift-click from player inventory: if it would land on an InputSlot, redirect there
+            // Shift-click never moves items by itself: it is redirected to the first InputSlot that
+            // accepts the item. COLLECT_TO_CURSOR (double click) would pull items out of the menu.
             if (event.getAction() == InventoryAction.MOVE_TO_OTHER_INVENTORY) {
+                event.setCancelled(true);
                 ItemStack moved = event.getCurrentItem();
-                if (moved != null && !moved.getType().isAir()) {
-                    // Find first InputSlot that accepts this item
-                    for (InputSlot is : inputSlots.values()) {
-                        if (is.isEmpty()) {
-                            // Synthesize a fake click event is not possible cleanly,
-                            // so we handle it manually here.
-                            event.setCancelled(true);
-                            boolean accepted = tryDepositIntoInputSlot(is, moved, (Player) event.getWhoClicked());
-                            if (accepted) {
-                                event.setCurrentItem(null); // remove from player inv
-                            }
-                            return;
-                        }
+                for (InputSlot is : inputSlots.values()) {
+                    if (is.isEmpty() && tryDepositIntoInputSlot(is, moved, (Player) event.getWhoClicked())) {
+                        event.setCurrentItem(null); // remove from player inv
+                        return;
                     }
                 }
+            } else if (event.getAction() == InventoryAction.COLLECT_TO_CURSOR) {
+                event.setCancelled(true);
             }
 
             if (!allowPlayerInventoryClick) {

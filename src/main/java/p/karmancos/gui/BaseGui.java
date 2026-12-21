@@ -1,6 +1,7 @@
 package p.karmancos.gui;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.*;
@@ -36,11 +37,15 @@ import java.util.function.Consumer;
  */
 public abstract class BaseGui implements InventoryHolder {
 
+    private static final LegacyComponentSerializer LEGACY_TITLE = LegacyComponentSerializer.builder()
+            .hexColors().useUnusualXRepeatedCharacterHexFormat().build();
+
     protected Inventory inventory;
     protected final Map<Integer, GuiItem> items;
     /** Interactive input slots indexed by their slot number. */
     protected final Map<Integer, InputSlot> inputSlots = new LinkedHashMap<>();
     protected Component title;
+    private boolean titleChanged = false;
     protected int rows;
     protected InventoryType type;
     protected Consumer<InventoryCloseEvent> closeAction;
@@ -147,7 +152,7 @@ public abstract class BaseGui implements InventoryHolder {
         }
     }
 
-    private Player firstViewer() {
+    Player firstViewer() {
         for (UUID viewerId : viewers) {
             Player viewer = Bukkit.getPlayer(viewerId);
             if (viewer != null) return viewer;
@@ -427,6 +432,9 @@ public abstract class BaseGui implements InventoryHolder {
             return;
         }
         viewers.add(player.getUniqueId());
+        if (titleChanged) {
+            sendTitle(player);
+        }
 
         if (autoUpdate && updateTask == null) {
             startAutoUpdate();
@@ -643,6 +651,30 @@ public abstract class BaseGui implements InventoryHolder {
 
     public Component getTitle() {
         return title;
+    }
+
+    /**
+     * Change the title, also for players that already have the menu open.
+     */
+    public void setTitle(Component title) {
+        if (title.equals(this.title)) return;
+        this.title = title;
+        this.titleChanged = true;
+        for (UUID viewerId : viewers) {
+            Player viewer = Bukkit.getPlayer(viewerId);
+            if (viewer != null && isViewing(viewer)) {
+                sendTitle(viewer);
+            }
+        }
+    }
+
+    public void setTitle(String title) {
+        setTitle(ColorTranslator.translate(title));
+    }
+
+    @SuppressWarnings("deprecation") // Bukkit has no Component version of InventoryView#setTitle
+    private void sendTitle(Player player) {
+        player.getOpenInventory().setTitle(LEGACY_TITLE.serialize(title));
     }
 
     // ─── Event handlers ─────────────────────────────────────────

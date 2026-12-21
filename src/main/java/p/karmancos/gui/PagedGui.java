@@ -1,15 +1,26 @@
 package p.karmancos.gui;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.Plugin;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.logging.Level;
 
 import org.bukkit.event.inventory.InventoryClickEvent;
 
@@ -44,6 +55,15 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 public class PagedGui extends BaseGui {
 
     private final List<GuiItem> allItems;
+    /** Items that pass the filter, in display order. */
+    private List<GuiItem> shownItems = new ArrayList<>();
+    private Predicate<GuiItem> filter;
+    private Comparator<GuiItem> order;
+    private GuiItem emptyItem;
+    private GuiItem loadingItem = GuiItem.of(Material.CLOCK, "&eCargando...");
+    private boolean loading = false;
+    private int loadId = 0;
+    private String titleTemplate;
     private int page = 0;
     private int[] contentSlots;
     private GuiItem previousPageItem;
@@ -95,6 +115,8 @@ public class PagedGui extends BaseGui {
      */
     public void setContent(List<GuiItem> items) {
         allItems.clear();
+        loading = false;
+        loadId++;
         if (items != null) {
             allItems.addAll(items);
         }
@@ -113,6 +135,8 @@ public class PagedGui extends BaseGui {
      */
     public void clearContent() {
         allItems.clear();
+        loading = false;
+        loadId++;
         recalcMaxPage();
         page = 0;
         if (!viewers.isEmpty()) {
@@ -124,8 +148,139 @@ public class PagedGui extends BaseGui {
         return new ArrayList<>(allItems);
     }
 
+    /**
+     * Number of items after applying the filter or search.
+     */
     public int getContentSize() {
-        return allItems.size();
+        return shownItems.size();
+    }
+
+    /**
+     * Replace the content by converting each element of a collection into an item.
+     * <pre>{@code gui.setItems(Bukkit.getOnlinePlayers(), p -> GuiItem.of(Material.PLAYER_HEAD, p.getName())); }</pre>
+     */
+    public <T> void setItems(Collection<? extends T> elements, Function<T, GuiItem> toItem) {
+        setContent(convert(elements, toItem));
+    }
+
+    private static <T> List<GuiItem> convert(Collection<? extends T> elements, Function<T, GuiItem> toItem) {
+        List<GuiItem> converted = new ArrayList<>();
+        for (T element : elements) {
+            converted.add(toItem.apply(element));
+        }
+        return converted;
+    }
+
+    /**
+     * Show a loading item while the content is prepared outside the main thread, for example
+     * from a database. If it fails, the error is logged and the menu is left empty.
+     *
+     * @param loader runs asynchronously: it must not touch the world or open inventories
+     */
+    public void loadContent(Supplier<List<GuiItem>> loader) {
+        Plugin p = getPlugin();
+        if (p == null) {
+            throw new IllegalStateException("Llama a KarmancosUI.register(plugin) antes de usar loadContent");
+        }
+        clearContent(); // also discards any previous load
+        int id = loadId;
+        loading = true;
+        refreshIfOpen();
+        Bukkit.getScheduler().runTaskAsynchronously(p, () -> {
+            List<GuiItem> loaded;
+            try {
+                loaded = loader.get();
+            } catch (RuntimeException ex) {
+                p.getLogger().log(Level.SEVERE, "No se pudo cargar el contenido de un menú", ex);
+                loaded = List.of();
+            }
+            List<GuiItem> result = loaded;
+            if (!p.isEnabled()) return;
+            Bukkit.getScheduler().runTask(p, () -> {
+                if (id == loadId) setContent(result);
+            });
+        });
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    /** Item shown in the center while {@link #loadContent} works. */
+    public void setLoadingItem(GuiItem item) {
+        this.loadingItem = item;
+    }
+
+    /** Item shown in the center when there is nothing to list. */
+    public void setEmptyItem(GuiItem item) {
+        this.emptyItem = item;
+        refreshIfOpen();
+    }
+
+    /**
+     * Title that changes with the page. Supports {@code %page%} and {@code %total%}.
+     */
+    public void setTitleTemplate(String template) {
+        this.titleTemplate = template;
+        refreshIfOpen();
+    }
+
+    // ─── Filter and order ───────────────────────────────────────
+
+    /**
+     * Show only the items that pass the condition. The content is kept; use null to show it all again.
+     */
+    public void setFilter(Predicate<GuiItem> filter) {
+        this.filter = filter;
+        page = 0;
+        recalcMaxPage();
+        refreshIfOpen();
+    }
+
+    /**
+     * Show the items in another order, or null for the original one.
+     */
+    public void setOrder(Comparator<GuiItem> order) {
+        this.order = order;
+        recalcMaxPage();
+        refreshIfOpen();
+    }
+
+    /**
+     * Show only the items whose name or lore contains the text. Empty text shows everything.
+     */
+    public void search(String text) {
+        if (text == null || text.isBlank()) {
+            setFilter(null);
+        } else {
+            String query = text.toLowerCase(Locale.ROOT);
+            setFilter(item -> searchableText(item).contains(query));
+        }
+    }
+
+    private String searchableText(GuiItem item) {
+        ItemStack stack;
+        try {
+            stack = item.getItemStack(firstViewer());
+        } catch (RuntimeException ex) {
+            return ""; // needs a player and nobody is watching
+        }
+        ItemMeta meta = stack == null ? null : stack.getItemMeta();
+        if (meta == null) return "";
+        List<Component> lines = new ArrayList<>();
+        if (meta.displayName() != null) lines.add(meta.displayName());
+        if (meta.lore() != null) lines.addAll(meta.lore());
+        StringBuilder text = new StringBuilder();
+        for (Component line : lines) {
+            text.append(PlainTextComponentSerializer.plainText().serialize(line)).append('\n');
+        }
+        return text.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private void refreshIfOpen() {
+        if (!viewers.isEmpty()) {
+            updatePage();
+        }
     }
 
     public void setContentSlots(int... slots) {
@@ -134,10 +289,14 @@ public class PagedGui extends BaseGui {
     }
 
     private void recalcMaxPage() {
-        if (contentSlots.length == 0 || allItems.isEmpty()) {
+        shownItems = new ArrayList<>(allItems);
+        if (filter != null) shownItems.removeIf(filter.negate());
+        if (order != null) shownItems.sort(order);
+
+        if (contentSlots.length == 0 || shownItems.isEmpty()) {
             maxPage = 0;
         } else {
-            maxPage = (int) Math.ceil((double) allItems.size() / contentSlots.length) - 1;
+            maxPage = (int) Math.ceil((double) shownItems.size() / contentSlots.length) - 1;
         }
         // Clamp current page so it never exceeds the new max
         if (page > maxPage) {
@@ -279,7 +438,7 @@ public class PagedGui extends BaseGui {
             return new ItemBuilder(Material.PAPER)
                     .setDisplayName("&ePágina " + (page + 1) + " / " + totalPages)
                     .addLoreLines(
-                            "&7Items: &f" + allItems.size(),
+                            "&7Items: &f" + shownItems.size(),
                             "&7En página: &f" + getItemCountOnCurrentPage()
                     ).build();
         });
@@ -341,7 +500,7 @@ public class PagedGui extends BaseGui {
      */
     public int getItemCountOnCurrentPage() {
         int startIndex = page * contentSlots.length;
-        return Math.max(0, Math.min(contentSlots.length, allItems.size() - startIndex));
+        return Math.max(0, Math.min(contentSlots.length, shownItems.size() - startIndex));
     }
 
     // ─── Open / Update ──────────────────────────────────────────
@@ -371,11 +530,16 @@ public class PagedGui extends BaseGui {
 
         // ── 2. Place content items for the current page ──────────────────
         int startIndex = page * contentSlots.length;
-        int endIndex = Math.min(startIndex + contentSlots.length, allItems.size());
+        int endIndex = Math.min(startIndex + contentSlots.length, shownItems.size());
 
         for (int i = startIndex; i < endIndex; i++) {
             int slotIndex = i - startIndex;
-            setItem(contentSlots[slotIndex], allItems.get(i));
+            setItem(contentSlots[slotIndex], shownItems.get(i));
+        }
+
+        GuiItem notice = loading ? loadingItem : emptyItem;
+        if (shownItems.isEmpty() && notice != null && contentSlots.length > 0) {
+            setItem(contentSlots[contentSlots.length / 2], notice);
         }
 
         // ── 3. Update navigation buttons ─────────────────────────────────
@@ -383,6 +547,12 @@ public class PagedGui extends BaseGui {
 
         // ── 4. Update page info item ─────────────────────────────────────
         updatePageInfoItem();
+
+        if (titleTemplate != null) {
+            setTitle(titleTemplate
+                    .replace("%page%", String.valueOf(page + 1))
+                    .replace("%total%", String.valueOf(getTotalPages())));
+        }
 
         // Re-render per-viewer providers (e.g. PlaceholderAPI) after page changes.
         // BaseGui#setItem initially resolves with null player, so we refresh while open.
@@ -426,41 +596,22 @@ public class PagedGui extends BaseGui {
     // ─── Search ─────────────────────────────────────────────────
 
     /**
-     * Search items by display name (case-insensitive).
+     * Search items by name or lore (case-insensitive) without changing what is shown.
      */
     public List<GuiItem> searchItems(String query) {
-        List<GuiItem> results = new ArrayList<>();
-        if (query == null || query.isEmpty()) return results;
-        String lowerQuery = query.toLowerCase();
-
-        for (GuiItem item : allItems) {
-            try {
-                ItemStack is = item.getItemStack(null);
-                if (is != null && is.hasItemMeta() && is.getItemMeta().hasDisplayName()) {
-                    @SuppressWarnings("deprecation")
-                    String displayName = is.getItemMeta().getDisplayName().toLowerCase();
-                    if (displayName.contains(lowerQuery)) {
-                        results.add(item);
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
+        if (query == null || query.isEmpty()) return new ArrayList<>();
+        String lowerQuery = query.toLowerCase(Locale.ROOT);
+        List<GuiItem> results = new ArrayList<>(allItems);
+        results.removeIf(item -> !searchableText(item).contains(lowerQuery));
         return results;
     }
 
     /**
-     * Search and show results as new content, resetting to page 0.
-     * Does nothing if no results are found.
+     * Like {@link #search(String)}, but does nothing if no results are found.
      */
     public void searchAndShow(String query) {
-        List<GuiItem> results = searchItems(query);
-        if (!results.isEmpty()) {
-            allItems.clear();
-            allItems.addAll(results);
-            recalcMaxPage();
-            page = 0;
+        if (!searchItems(query).isEmpty()) {
+            search(query);
             updatePage();
         }
     }
@@ -503,6 +654,8 @@ public class PagedGui extends BaseGui {
         private Material nextPageMaterial = Material.ARROW;
         private Material pageInfoMaterial = Material.PAPER;
 
+        private GuiItem emptyItem = null;
+        private Character searchMarker = null;
         private boolean autoNavigation = false;
         private boolean alwaysShowPrevButton = false;
         private boolean alwaysShowNextButton = false;
@@ -715,6 +868,43 @@ public class PagedGui extends BaseGui {
             return this;
         }
 
+        /** Convert each element of a collection into an item. */
+        public <T> Builder setItems(Collection<? extends T> elements, Function<T, GuiItem> toItem) {
+            return setContent(convert(elements, toItem));
+        }
+
+        /** Item shown in the center when there is nothing to list. */
+        public Builder setEmptyItem(GuiItem item) {
+            this.emptyItem = item;
+            return this;
+        }
+
+        /**
+         * Put a search button in the structure: left click asks for a text in the chat,
+         * right click shows everything again.
+         */
+        public Builder addSearchButton(char marker) {
+            this.searchMarker = marker;
+            return this;
+        }
+
+        private static GuiItem searchButton(PagedGui gui) {
+            return GuiItem.of(Material.OAK_SIGN, "&eBuscar", "&7Clic izquierdo: buscar", "&7Clic derecho: ver todo")
+                    .onPress(click -> {
+                        if (click.isRight()) {
+                            gui.search(null);
+                            return;
+                        }
+                        Consumer<Player> reopen = click.isBedrock() ? gui::openAdaptive : gui::open;
+                        ChatPrompt.create("&eEscribe lo que quieres buscar:")
+                                .onCancel(reopen)
+                                .ask(click.player(), text -> {
+                                    gui.search(text);
+                                    reopen.accept(click.player());
+                                });
+                    });
+        }
+
         public PagedGui build() {
             PagedGui gui;
             if (titleComponent != null) {
@@ -722,6 +912,11 @@ public class PagedGui extends BaseGui {
             } else {
                 gui = new PagedGui(rows, title);
             }
+
+            if (titleComponent == null && title != null && (title.contains("%page%") || title.contains("%total%"))) {
+                gui.setTitleTemplate(title);
+            }
+            gui.setEmptyItem(emptyItem);
 
             gui.setAlwaysShowPrevButton(alwaysShowPrevButton);
             gui.setAlwaysShowNextButton(alwaysShowNextButton);
@@ -745,6 +940,8 @@ public class PagedGui extends BaseGui {
                             nextSlot = slot;
                         } else if (c == pageInfoMarker) {
                             infoSlot = slot;
+                        } else if (searchMarker != null && c == searchMarker) {
+                            gui.setItem(slot, searchButton(gui));
                         } else if (ingredients.containsKey(c)) {
                             gui.setItem(slot, ingredients.get(c));
                         }
@@ -798,8 +995,7 @@ public class PagedGui extends BaseGui {
 
             // Set content last — this calls recalcMaxPage() and resets page to 0
             if (content != null && !content.isEmpty()) {
-                gui.allItems.addAll(content);
-                gui.recalcMaxPage();
+                gui.setContent(content);
             }
 
             return gui;

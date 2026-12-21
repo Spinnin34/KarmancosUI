@@ -10,6 +10,7 @@ import org.bukkit.inventory.ItemStack;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Enhanced GuiItem with multi-click support, cooldowns, and sounds.
@@ -26,6 +27,9 @@ public class GuiItem {
     private Consumer<Player> bedrockAction;
     private String bedrockName;
     private String bedrockImageUrl;
+    private Predicate<Player> visibility;
+    private Predicate<Player> requirement;
+    private Consumer<Player> deniedAction;
     private long cooldownMs = 0;
     private final Map<String, Long> lastClick = new HashMap<>();
 
@@ -83,11 +87,60 @@ public class GuiItem {
     // ─── Item stack ─────────────────────────────────────────────
 
     public ItemStack getItemStack(Player player) {
-        return itemProvider.getItem(player);
+        return isVisibleTo(player) ? itemProvider.getItem(player) : null;
     }
 
     public ItemStack getItemStack() {
-        return itemProvider.getItem(null);
+        return getItemStack(null);
+    }
+
+    // ─── Conditions ─────────────────────────────────────────────
+
+    /**
+     * Show the item only to players that pass the condition. When hidden, the slot is empty and
+     * clicks do nothing.
+     */
+    public GuiItem visibleWhen(Predicate<Player> condition) {
+        this.visibility = condition;
+        return this;
+    }
+
+    public boolean isVisibleTo(Player player) {
+        return visibility == null || (player != null && visibility.test(player));
+    }
+
+    /**
+     * Everyone sees the item, but only players that pass the condition can use it.
+     */
+    public GuiItem requires(Predicate<Player> condition) {
+        this.requirement = condition;
+        return this;
+    }
+
+    /**
+     * Everyone sees the item, but only players with the permission can use it.
+     */
+    public GuiItem requirePermission(String permission) {
+        return requires(player -> player.hasPermission(permission));
+    }
+
+    /**
+     * What happens when a player fails {@link #requires} or {@link #requirePermission}.
+     */
+    public GuiItem onDenied(Consumer<Player> action) {
+        this.deniedAction = action;
+        return this;
+    }
+
+    private boolean canUse(Player player) {
+        if (!isVisibleTo(player)) {
+            return false;
+        }
+        if (requirement != null && !requirement.test(player)) {
+            if (deniedAction != null) deniedAction.accept(player);
+            return false;
+        }
+        return true;
     }
 
     // ─── Click handling ─────────────────────────────────────────
@@ -199,7 +252,7 @@ public class GuiItem {
         if (!isBedrockClickable() || player == null) {
             return false;
         }
-        if (!passesCooldown(player)) {
+        if (!canUse(player) || !passesCooldown(player)) {
             return true;
         }
         playClickSound(player);
@@ -243,7 +296,7 @@ public class GuiItem {
     public void handleClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
 
-        if (!passesCooldown(player)) {
+        if (!canUse(player) || !passesCooldown(player)) {
             return;
         }
 

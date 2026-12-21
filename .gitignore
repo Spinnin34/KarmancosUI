@@ -1,0 +1,20 @@
+# Compilación
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Notas locales
+/PUBLISH.md
+/STATUS.md
+/QUICKSTART.md
+/README-ES.md

@@ -20,8 +20,8 @@ jobs:
         distribution: 'temurin'
         cache: maven
 
-    - name: Build with Maven
-      run: mvn clean package -DskipTests -U
+    - name: Build and test with Maven
+      run: mvn -B clean verify -U
 
     - name: Upload artifact
       uses: actions/upload-artifact@v4

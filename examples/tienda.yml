@@ -1,0 +1,52 @@
+# Menú de ejemplo. Cópialo en plugins/TuPlugin/menus/tienda.yml
+title: "&8Tienda de %player%"
+
+# Una línea por fila, 9 caracteres por línea. El punto es un hueco vacío.
+layout:
+  - "#########"
+  - "#..D.V..#"
+  - "####X####"
+
+# Opcional: redibuja el menú cada 20 ticks (1 segundo)
+# refresh: 20
+
+items:
+  "#":
+    material: GRAY_STAINED_GLASS_PANE
+    name: " "
+
+  D:
+    material: DIAMOND
+    amount: 3
+    name: "&bTres diamantes"
+    lore:
+      - "&7Un regalo para &f%player%"
+      - ""
+      - "&aClic para recibirlo"
+    glow: true
+    cooldown: 1000            # milisegundos entre clics
+    actions:
+      - "[console] give %player% diamond 3"
+      - "[message] &a¡Disfruta tus diamantes!"
+      - "[sound] entity.player.levelup"
+
+  V:
+    material: GOLDEN_HELMET
+    name: "&6Zona VIP"
+    lore:
+      - "&7Clic izquierdo: ir a la zona"
+      - "&7Clic derecho: información"
+    permission: tienda.vip    # todos lo ven, solo los VIP lo usan
+    denied-message: "&cNecesitas rango VIP."
+    # view-permission: tienda.vip   # úsalo si quieres ocultarlo a los demás
+    actions:
+      - "[close]"
+      - "[player] warp vip"
+    right-actions:
+      - "[message] &eLa zona VIP tiene su propia mina."
+
+  X:
+    material: ARROW
+    name: "&eVolver"
+    actions:
+      - "[back]"

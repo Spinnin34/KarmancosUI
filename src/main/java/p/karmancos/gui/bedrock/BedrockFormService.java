@@ -66,7 +66,9 @@ public final class BedrockFormService {
             invokeBuilder(builder, "title", menu.title());
             invokeBuilder(builder, "content", menu.content());
             for (BedrockFormButton button : menu.buttons()) {
-                invokeBuilder(builder, "button", button.text());
+                if (!invokeButton(builder, button)) {
+                    invokeBuilder(builder, "button", button.text());
+                }
             }
 
             Object validHandler = consumerProxy(response -> {
@@ -160,6 +162,68 @@ public final class BedrockFormService {
 
     private static void invokeBuilder(Object builder, String methodName, String value) throws ReflectiveOperationException {
         builder.getClass().getMethod(methodName, String.class).invoke(builder, value);
+    }
+
+    private static boolean invokeButton(Object builder, BedrockFormButton button) throws ReflectiveOperationException {
+        String imageUrl = button.imageUrl();
+        if (imageUrl == null || imageUrl.isBlank()) {
+            return false;
+        }
+
+        Object image = buildUrlImage(imageUrl);
+        if (image == null) {
+            return false;
+        }
+
+        for (Method method : builder.getClass().getMethods()) {
+            if (!method.getName().equals("button") || method.getParameterCount() != 2) {
+                continue;
+            }
+            Class<?>[] parameterTypes = method.getParameterTypes();
+            if (parameterTypes[0].isAssignableFrom(String.class) && parameterTypes[1].isInstance(image)) {
+                method.invoke(builder, button.text(), image);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Object buildUrlImage(String url) {
+        try {
+            Class<?> imageClass = findClass(
+                    "org.geysermc.cumulus.util.FormImage",
+                    "org.geysermc.cumulus.component.FormImage"
+            );
+
+            for (Method method : imageClass.getMethods()) {
+                if (!method.getName().equals("of") || method.getParameterCount() != 2) {
+                    continue;
+                }
+
+                Class<?>[] parameterTypes = method.getParameterTypes();
+                if (parameterTypes[0].isEnum() && parameterTypes[1].isAssignableFrom(String.class)) {
+                    Object urlType = resolveUrlImageType(parameterTypes[0]);
+                    if (urlType != null) {
+                        return method.invoke(null, urlType, url);
+                    }
+                }
+                if (parameterTypes[0].isAssignableFrom(String.class) && parameterTypes[1].isAssignableFrom(String.class)) {
+                    return method.invoke(null, "url", url);
+                }
+            }
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static Object resolveUrlImageType(Class<?> enumClass) {
+        for (Object constant : enumClass.getEnumConstants()) {
+            if ("URL".equalsIgnoreCase(((Enum<?>) constant).name())) {
+                return constant;
+            }
+        }
+        return null;
     }
 
     private static boolean invokeCompatible(Object target, String methodName, Object argument) throws ReflectiveOperationException {

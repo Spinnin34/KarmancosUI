@@ -22,6 +22,8 @@ public class GuiItem {
     private float clickSoundVolume = 1.0f;
     private float clickSoundPitch = 1.0f;
     private Consumer<Player> bedrockAction;
+    private String bedrockName;
+    private String bedrockImageUrl;
     private long cooldownMs = 0;
     private final Map<String, Long> lastClick = new HashMap<>();
 
@@ -104,6 +106,36 @@ public class GuiItem {
      */
     public Consumer<Player> getBedrockAction() {
         return bedrockAction;
+    }
+
+    /**
+     * Set a custom name for this item when it is rendered as a Bedrock form button.
+     */
+    public GuiItem setBedrockName(String bedrockName) {
+        this.bedrockName = bedrockName;
+        return this;
+    }
+
+    /**
+     * Get the custom Bedrock form button name, or null to use the item display name.
+     */
+    public String getBedrockName() {
+        return bedrockName;
+    }
+
+    /**
+     * Set a URL image shown next to this item in Bedrock forms.
+     */
+    public GuiItem setBedrockImageUrl(String bedrockImageUrl) {
+        this.bedrockImageUrl = bedrockImageUrl;
+        return this;
+    }
+
+    /**
+     * Get the URL image shown next to this item in Bedrock forms, or null for no image.
+     */
+    public String getBedrockImageUrl() {
+        return bedrockImageUrl;
     }
 
     /**

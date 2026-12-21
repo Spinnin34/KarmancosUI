@@ -34,6 +34,10 @@ public final class BedrockMenuTranslator {
                 .sorted(Comparator.comparingInt(Map.Entry::getKey))
                 .forEach(entry -> {
                     GuiItem item = entry.getValue();
+                    if (item.getBedrockAction() == null) {
+                        return;
+                    }
+
                     ItemStack stack;
                     try {
                         stack = item.getItemStack(player);
@@ -44,22 +48,25 @@ public final class BedrockMenuTranslator {
                         return;
                     }
 
-                    String text = buildButtonText(entry.getKey(), stack, safeOptions);
+                    String text = buildButtonText(entry.getKey(), item, stack, safeOptions);
                     if (!text.isBlank()) {
-                        buttons.add(new BedrockFormButton(entry.getKey(), text, item));
+                        buttons.add(new BedrockFormButton(entry.getKey(), text, item.getBedrockImageUrl(), item));
                     }
                 });
 
         return new TranslatedMenu(title, safeOptions.translate(safeOptions.getContent()), buttons);
     }
 
-    private static String buildButtonText(int slot, ItemStack stack, BedrockFormOptions options) {
+    private static String buildButtonText(int slot, GuiItem item, ItemStack stack, BedrockFormOptions options) {
         StringBuilder text = new StringBuilder();
         if (options.isIncludeSlotNumbers()) {
             text.append("#").append(slot).append(" ");
         }
 
-        text.append(options.translate(resolveDisplayName(stack)));
+        String bedrockName = item.getBedrockName();
+        text.append(options.translate(bedrockName == null || bedrockName.isBlank()
+                ? resolveDisplayName(stack)
+                : strip(bedrockName)));
 
         if (options.isIncludeLore()) {
             List<String> lore = resolveLore(stack);
